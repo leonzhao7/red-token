@@ -388,8 +388,7 @@ const filtered = computed(() =>
         return selectedFamily.keywords.some((keyword) => name.includes(keyword))
       })
       const okManualCheckin = !manualCheckinFilter.value || r.raw.manual_checkin
-      const okFrozen = frozenFilter.value ? r.raw.frozen : !r.raw.frozen
-      return okSearch && okModel && okManualCheckin && okFrozen
+      return okSearch && okModel && okManualCheckin
     })
     .sort((a, b) => numberValue(b.raw.weight) - numberValue(a.raw.weight))
 )
@@ -410,6 +409,11 @@ function goPage(nextPage: number) {
 }
 
 watch([search, modelFilter, manualCheckinFilter], resetPage)
+watch(frozenFilter, () => {
+  resetPage()
+  expandedId.value = null
+  void loadData()
+})
 watch(totalPages, (pages) => {
   if (page.value > pages) page.value = pages
 })
@@ -634,7 +638,7 @@ async function toggleStatus(r: RelayView) {
   setBusy(r.id, true)
   try {
     const backend = await updateBackend(Number(r.id), { status: next })
-    upsertRelay(backend)
+    replaceRelay(backend)
     toast(next === 'normal' ? '中转站已启用' : '中转站已停用', r.name, next === 'normal' ? 'success' : 'warning')
   } catch (error) {
     toast('状态更新失败', errorMessage(error), 'danger')
@@ -665,7 +669,7 @@ async function syncRelay(
       audit,
       onWorkflowLog: (log) => appendWorkflowLogRow(log, r.name)
     })
-    upsertRelay(response.backend)
+    replaceRelay(response.backend)
     if (!quiet) toast('签到完成', `${r.name} · 账户与 API Key 已刷新`, 'success')
     return true
   } catch (error) {
@@ -692,7 +696,7 @@ async function syncCookies(r: RelayView) {
   setBusy(r.id, true)
   try {
     const response = await syncBackendCookies(Number(r.id))
-    upsertRelay(response.backend)
+    replaceRelay(response.backend)
     const imported = []
     if (response.cookie_count > 0) imported.push(`${response.cookie_count} 项 Cookie`)
     if (response.authorization_updated) imported.push('Authorization')
@@ -710,12 +714,21 @@ async function syncCookies(r: RelayView) {
 }
 
 async function checkinAll() {
-  const todo = relays.value.filter((relay) => !relay.raw.frozen && relay.consoleUrl && relay.consoleSyncSupported && !isToday(relay.checkinAt))
+  syncingAll.value = true
+  let todo: RelayView[]
+  try {
+    const backendPage = await listBackends()
+    todo = backendPage.items.map(mapBackend).filter((relay) => relay.consoleUrl && relay.consoleSyncSupported && !isToday(relay.checkinAt))
+  } catch (error) {
+    syncingAll.value = false
+    toast('批量签到失败', errorMessage(error), 'danger')
+    return
+  }
   if (!todo.length) {
+    syncingAll.value = false
     toast('今日无需签到', '没有待签到且配置了控制台地址的中转站', 'info')
     return
   }
-  syncingAll.value = true
   consoleLogShowName.value = false
   consoleLogRows.value = []
   expandedLogRowIds.value = new Set()
@@ -963,7 +976,7 @@ async function saveRelay() {
     else healthIDs.delete(backend.id)
     const config = await updateConfig({ health_check_backends: [...healthIDs].sort((a, b) => a - b).join(',') })
     healthCheckBackendIDs.value = config.health_check_backends.split(',').map(Number).filter(id => id > 0)
-    upsertRelay(backend)
+    await loadData()
     toast(isEditing.value ? '中转站已更新' : '中转站已创建', backend.name, 'success')
     showForm.value = false
     resetForm()
@@ -991,26 +1004,29 @@ async function confirmRemove() {
   }
 }
 
-function upsertRelay(backend: BackendResponse) {
+function replaceRelay(backend: BackendResponse) {
   const relay = mapBackend(backend)
   const index = relays.value.findIndex((item) => item.id === relay.id)
-  if (index < 0) relays.value = [relay, ...relays.value]
-  else relays.value.splice(index, 1, relay)
+  if (index >= 0) relays.value.splice(index, 1, relay)
 }
 
+let loadRequestId = 0
+
 async function loadData() {
+  const requestId = ++loadRequestId
   loading.value = true
   loadError.value = ''
   try {
-    const [backendPage, proxyPage, workflowPage, config] = await Promise.all([listBackends(), listSocksProxies(), listWorkflows(), getConfig()])
+    const [backendPage, proxyPage, workflowPage, config] = await Promise.all([listBackends(frozenFilter.value), listSocksProxies(), listWorkflows(), getConfig()])
+    if (requestId !== loadRequestId) return
     relays.value = backendPage.items.map(mapBackend)
     healthCheckBackendIDs.value = config.health_check_backends.split(',').map(Number).filter(id => id > 0)
     proxyOptions.value = proxyPage.items
     workflowOptions.value = workflowPage.items
   } catch (error) {
-    loadError.value = errorMessage(error)
+    if (requestId === loadRequestId) loadError.value = errorMessage(error)
   } finally {
-    loading.value = false
+    if (requestId === loadRequestId) loading.value = false
   }
 }
 
@@ -1020,6 +1036,7 @@ onMounted(() => {
 })
 
 onUnmounted(() => {
+  loadRequestId++
   if (clockTimer) clearInterval(clockTimer)
   closeToolProbe()
 })

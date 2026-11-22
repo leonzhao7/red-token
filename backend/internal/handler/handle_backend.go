@@ -205,12 +205,17 @@ type resourceDetailPayload struct {
 
 func (h *BackendHandler) HandleListBackends(w http.ResponseWriter, r *http.Request) {
 	page, limit := parsePageQuery(r)
-	total, err := h.store.CountBackends(r.Context())
+	filter, err := backendListFilterFromRequest(r)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	total, err := h.store.CountBackendsFiltered(r.Context(), filter)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	backends, err := h.store.ListBackendsPage(r.Context(), limit, pageOffset(page, limit))
+	backends, err := h.store.ListBackendsPageFiltered(r.Context(), filter, limit, pageOffset(page, limit))
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -1486,6 +1491,20 @@ func detailEntry(key, label string, value any) resourceDetailEntry {
 		Label: label,
 		Value: value,
 	}
+}
+
+func backendListFilterFromRequest(r *http.Request) (store.BackendListFilter, error) {
+	frozen := false
+	switch strings.TrimSpace(r.URL.Query().Get("frozen")) {
+	case "", "false":
+	case "true":
+		frozen = true
+	case "all":
+		return store.BackendListFilter{}, nil
+	default:
+		return store.BackendListFilter{}, errors.New("frozen must be true, false, or all")
+	}
+	return store.BackendListFilter{Frozen: &frozen}, nil
 }
 
 func parsePageQuery(r *http.Request) (int, int) {

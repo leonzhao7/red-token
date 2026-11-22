@@ -83,7 +83,7 @@ async function loadData() {
   loadError.value = ''
   try {
     const cfg = await getConfig()
-    const backendResp = await listBackends()
+    const backendResp = await listBackends('all')
     backends.value = backendResp.items.map(item => ({ id: item.id, name: item.name }))
     form.log_level = cfg.log_level
     form.backend_cooldown = cfg.backend_cooldown

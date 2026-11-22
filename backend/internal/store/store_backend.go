@@ -69,6 +69,10 @@ type BackendDetailData struct {
 	Events  []domain.AuditEvent
 }
 
+type BackendListFilter struct {
+	Frozen *bool
+}
+
 type BackendPatch struct {
 	Name                   *string
 	Protocol               *string
@@ -117,6 +121,15 @@ func (s *Store) ListBackends(ctx context.Context) ([]domain.Backend, error) {
 
 func (s *Store) CountBackends(ctx context.Context) (int, error) {
 	return countRows(ctx, s.db, "backends")
+}
+
+func (s *Store) CountBackendsFiltered(ctx context.Context, filter BackendListFilter) (int, error) {
+	where, args := backendListFilterClause(filter)
+	var total int
+	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM backends b`+where, args...).Scan(&total); err != nil {
+		return 0, err
+	}
+	return total, nil
 }
 
 func (s *Store) BackendDetail(ctx context.Context, id int64, limit int) (BackendDetailData, error) {
@@ -312,15 +325,22 @@ func (s *Store) BackendBindingCountByProxyIDs(ctx context.Context, ids []int64) 
 }
 
 func (s *Store) ListBackendsPage(ctx context.Context, limit, offset int) ([]domain.Backend, error) {
+	return s.ListBackendsPageFiltered(ctx, BackendListFilter{}, limit, offset)
+}
+
+func (s *Store) ListBackendsPageFiltered(ctx context.Context, filter BackendListFilter, limit, offset int) ([]domain.Backend, error) {
+	where, args := backendListFilterClause(filter)
+	args = append(args, limit, offset)
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT
 			b.id, b.name, b.protocol, b.backend_type, b.base_url, b.api_key, b.api_keys_json, b.console_url, b.tag_list, b.new_api_refresh, b.console_authorization, b.console_checkin_path, b.console_checkin_workflow_id, b.manual_checkin, b.frozen, b.channel_url, b.console_cookie, b.console_headers_json, b.console_refresh_token, b.console_account_json, b.console_pricing_json, b.notes, b.proxy_id, b.status, b.consecutive_failures, b.recover_at, b.weight, b.model_list, b.model_mapping, b.endpoint_list, b.created_at, b.updated_at,
 			p.id, p.name, p.protocol, p.address, p.username, p.password, p.enabled, p.created_at, p.updated_at
 		FROM backends b
 		LEFT JOIN socks_proxies p ON p.id = b.proxy_id
+	`+where+`
 		ORDER BY b.id DESC
 		LIMIT ? OFFSET ?
-	`, limit, offset)
+	`, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -335,6 +355,13 @@ func (s *Store) ListBackendsPage(ctx context.Context, limit, offset int) ([]doma
 		backends = append(backends, backend)
 	}
 	return backends, rows.Err()
+}
+
+func backendListFilterClause(filter BackendListFilter) (string, []any) {
+	if filter.Frozen == nil {
+		return "", nil
+	}
+	return " WHERE b.frozen = ?", []any{*filter.Frozen}
 }
 
 func (s *Store) CreateBackend(ctx context.Context, backend domain.Backend) (domain.Backend, error) {

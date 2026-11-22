@@ -156,8 +156,8 @@ export type BackendConsoleStreamEvent =
   | { type: 'error'; status?: number; message?: string; requests?: BackendConsoleRequestLog[] }
 
 
-export function listBackends() {
-  return request<PagedResponse<BackendResponse>>('/admin/api/backends?page=1&limit=10000')
+export function listBackends(frozen: boolean | 'all' = false) {
+  return request<PagedResponse<BackendResponse>>(`/admin/api/backends?page=1&limit=10000&frozen=${frozen}`)
 }
 
 export function listSocksProxies() {

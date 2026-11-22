@@ -14,6 +14,75 @@ import (
 	"red-token/internal/service"
 )
 
+func TestListBackendsFiltersFrozenBeforePagination(t *testing.T) {
+	st := openWorkflowHandlerStore(t)
+	for _, backend := range []domain.Backend{
+		{Name: "unfrozen-older", Frozen: false, Status: domain.BackendStatusDisabled},
+		{Name: "frozen-older", Frozen: true},
+		{Name: "unfrozen-newer", Frozen: false},
+		{Name: "frozen-newer", Frozen: true},
+	} {
+		if _, err := st.CreateBackend(context.Background(), backend); err != nil {
+			t.Fatalf("create backend %q: %v", backend.Name, err)
+		}
+	}
+
+	handler := NewBackendHandler(st)
+	for _, test := range []struct {
+		name      string
+		query     string
+		wantNames []string
+		wantTotal int
+	}{
+		{name: "default excludes frozen", wantNames: []string{"unfrozen-newer", "unfrozen-older"}, wantTotal: 2},
+		{name: "explicit unfrozen", query: "?frozen=false", wantNames: []string{"unfrozen-newer", "unfrozen-older"}, wantTotal: 2},
+		{name: "frozen only", query: "?frozen=true", wantNames: []string{"frozen-newer", "frozen-older"}, wantTotal: 2},
+		{name: "all backends", query: "?frozen=all", wantNames: []string{"frozen-newer", "unfrozen-newer", "frozen-older", "unfrozen-older"}, wantTotal: 4},
+		{name: "default first page", query: "?page=1&limit=1", wantNames: []string{"unfrozen-newer"}, wantTotal: 2},
+		{name: "default second page", query: "?page=2&limit=1", wantNames: []string{"unfrozen-older"}, wantTotal: 2},
+		{name: "frozen first page", query: "?frozen=true&page=1&limit=1", wantNames: []string{"frozen-newer"}, wantTotal: 2},
+		{name: "frozen second page", query: "?frozen=true&page=2&limit=1", wantNames: []string{"frozen-older"}, wantTotal: 2},
+		{name: "all second page", query: "?frozen=all&page=2&limit=2", wantNames: []string{"frozen-older", "unfrozen-older"}, wantTotal: 4},
+		{name: "empty page keeps filtered total", query: "?page=3&limit=1", wantTotal: 2},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			response := httptest.NewRecorder()
+			request := httptest.NewRequest(http.MethodGet, "/admin/api/backends"+test.query, nil)
+			handler.HandleListBackends(response, request)
+			if response.Code != http.StatusOK {
+				t.Fatalf("list status=%d body=%s", response.Code, response.Body.String())
+			}
+			var payload struct {
+				Items []backendFrontendView `json:"items"`
+				Total int                   `json:"total"`
+			}
+			if err := json.Unmarshal(response.Body.Bytes(), &payload); err != nil {
+				t.Fatalf("decode list response: %v", err)
+			}
+			if payload.Total != test.wantTotal || len(payload.Items) != len(test.wantNames) {
+				t.Fatalf("list total=%d items=%d want total=%d items=%d: %s", payload.Total, len(payload.Items), test.wantTotal, len(test.wantNames), response.Body.String())
+			}
+			if payload.Items == nil {
+				t.Fatal("list items must be a JSON array")
+			}
+			for i, name := range test.wantNames {
+				if payload.Items[i].Name != name {
+					t.Fatalf("item %d name=%q want %q", i, payload.Items[i].Name, name)
+				}
+			}
+		})
+	}
+
+	t.Run("invalid frozen filter", func(t *testing.T) {
+		response := httptest.NewRecorder()
+		request := httptest.NewRequest(http.MethodGet, "/admin/api/backends?frozen=invalid", nil)
+		handler.HandleListBackends(response, request)
+		if response.Code != http.StatusBadRequest || !strings.Contains(response.Body.String(), "frozen") {
+			t.Fatalf("list status=%d body=%s", response.Code, response.Body.String())
+		}
+	})
+}
+
 func TestValidateBackendAPIKeysAllowsEmptyList(t *testing.T) {
 	apiKeys, err := validateBackendAPIKeys(nil, "", nil, nil)
 	if err != nil {

@@ -673,7 +673,13 @@ X-Api-Key: tg-xxxxxxxx
 
 `GET /admin/api/backends`
 
-请求：无请求体；支持通用分页参数。
+请求：无请求体；支持通用分页参数及以下过滤参数：
+
+| 参数 | 类型 | 说明 |
+| --- | --- | --- |
+| `frozen` | string | `false`（默认）只返回未冻结的中转站；`true` 只返回已冻结的中转站；`all` 返回全部中转站 |
+
+冻结状态在数据库查询中、分页之前过滤，`total` 为过滤后的数量。无效的 `frozen` 值返回 `400`。
 
 响应 `200`：通用分页结构，`items` 使用统一的前端 `Backend` 格式。列表不再包含请求数、小时统计、近期成功/失败数、恢复状态或代理详情。
 
@@ -698,6 +704,7 @@ X-Api-Key: tg-xxxxxxxx
       ],
       "console_url": "https://free.lyclaude.site",
       "console_checkin_workflow_id": "relay-default-checkin",
+      "frozen": false,
       "console_headers": {"Cookie": "session=..."},
       "console_models": "[{\"cheapest_groups\":[\"default\"],\"in_price\":2.5,\"name\":\"gpt-5.6-sol\",\"out_price\":20,\"price_type\":0}]",
       "console_account": "{\"id\":\"49722\",\"quota\":2600,\"quota_unit\":\"USD\",\"today_reward\":0,\"used_quota\":0,\"username\":\"\"}",
